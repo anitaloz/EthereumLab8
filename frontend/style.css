@@ -23,3 +23,5 @@ summary { cursor: pointer }
 strong { color: #08775b }
 .error { color: #a42626 }
 #pollInfo,#transferInfo { margin-top: 16px; white-space: pre-wrap }
+.created { margin-top: 16px; padding: 14px; border-radius: 10px; background: #e4f7ef }
+.created strong { display: block; font-size: 1.1rem }

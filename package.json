@@ -4,12 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "metamask": "hardhat compile && node scripts/daoSepolia.js metamask",
+    "metamask": "hardhat compile && node scripts/metamaskServer.js",
     "compile": "hardhat compile",
     "test": "hardhat test"
   },
   "dependencies": {
-    "ethers": "^6.17.0",
     "web3": "4.16.0"
   },
   "devDependencies": {

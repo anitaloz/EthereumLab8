@@ -26,8 +26,10 @@ test("смена аккаунта, разрешение второго адре�
           if (changeDuringCall) allowed = [bob, alice];
           return "0x";
         case "eth_getBlockByNumber": return { baseFeePerGas: "0x1" };
-        case "eth_maxPriorityFeePerGas": return "0x1";
+        case "eth_maxPriorityFeePerGas": return "0x0";
         case "eth_sendTransaction":
+          assert.equal(BigInt(params[0].maxPriorityFeePerGas), 1n);
+          assert.equal(BigInt(params[0].maxFeePerGas), 3n);
           senders.push(params[0].from);
           return "0x" + "f".repeat(64);
         case "eth_getTransactionReceipt": return { status: "0x1", logs: [] };
@@ -104,7 +106,11 @@ test("кошелёк запрашивает Sepolia, проверяет отпр
         assert.equal(params[0].chainId, chain);
         assert.equal(params[0].value, "0x0");
         assert.ok(BigInt(params[0].maxFeePerGas) <= 5_000_000_000n);
-        if (feeError) assert.equal(BigInt(params[0].maxPriorityFeePerGas), 1_000_000_000n);
+        if (feeError) {
+          const expectedTip = price === "0x77359400" ? 1_000_000_000n : 1n;
+          assert.equal(BigInt(params[0].maxPriorityFeePerGas), expectedTip);
+          assert.equal(BigInt(params[0].maxFeePerGas), 2_000_000_000n + expectedTip);
+        }
         if (reject) throw Object.assign(Error("Отказ"), { code: 4001 });
         params = [{ ...params[0], chainId: "0x7a69", gas: "0x200000" }];
       }
@@ -148,6 +154,7 @@ test("кошелёк запрашивает Sepolia, проверяет отпр
   price = "0x77359400"; // 2 gwei, из них 1 gwei базовой платы
   assert.equal(await send(dao.proposeTransfer(bob, 10, deadline), save), 0n);
   feeError = Object.assign(Error("Method not found"), { code: -32601 });
+  price = "0x3b9aca00"; // eth_gasPrice равен базовой плате, Infura требует минимум 1 wei
   await send(dao.voteTransfer(0, true), save);
   assert.equal(priceRequests, 3);
   assert.equal(await dao.votingWeight(bob).call(), 10n);

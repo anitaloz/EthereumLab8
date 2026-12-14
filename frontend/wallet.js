@@ -6,16 +6,19 @@ const maxFee = 5_000_000_000n;
 const clients = new WeakMap();
 
 async function priorityFee(request, base) {
+  let tip;
   try {
-    return BigInt(await request("eth_maxPriorityFeePerGas"));
+    tip = BigInt(await request("eth_maxPriorityFeePerGas"));
   } catch (error) {
     const unsupported = [-32601, -32004, 4200].includes(error.code)
       || /eth_maxPriorityFeePerGas.*(?:does not exist|not available|not supported|not found)/i.test(error.message);
     if (!unsupported) throw error;
     // eth_gasPrice уже включает базовую плату. Оценки могут относиться к разным блокам.
     const price = BigInt(await request("eth_gasPrice"));
-    return price > base ? price - base : 0n;
+    tip = price - base;
   }
+  // Узел Infura в Sepolia отклоняет нулевую надбавку. Минимум — 1 wei за единицу газа.
+  return tip > 0n ? tip : 1n;
 }
 
 export async function connect(provider, Web3, abi, { account, permissions = false, interactive = true } = {}) {

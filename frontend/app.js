@@ -1,4 +1,4 @@
-import { connect, target } from "./wallet.js";
+import { connect, target, sepolia } from "./wallet.js";
 
 const el = id => document.getElementById(id);
 const explorer = "https://sepolia.etherscan.io/";
@@ -124,6 +124,30 @@ el("accounts").onchange = () => run(() => activate(session.provider, {
   account: el("accounts").value, interactive: false,
 }));
 
+function creationNotice(kind, created) {
+  const key = `dao:${sepolia}:${target}:${kind}:lastCreated`;
+  let id = created?.toString();
+  try {
+    if (id === undefined) id = localStorage.getItem(key);
+    else localStorage.setItem(key, id);
+  } catch {
+    // При запрете хранения в браузере номер остаётся видимым до перезагрузки.
+  }
+  if (!/^\d+$/.test(id)) return;
+  const box = el(kind + "Created");
+  const label = kind === "poll" ? "Голосование" : "Предложение о передаче";
+  box.querySelector("strong").textContent = created === undefined
+    ? label + " · ID " + id + " (последнее в этом браузере)"
+    : label + " создано · ID " + id;
+  box.hidden = false;
+  box.querySelector("button").onclick = () => {
+    const form = el(kind);
+    form.elements.id.value = id;
+    form.requestSubmit();
+    form.scrollIntoView({ block: "center" });
+  };
+}
+
 async function submit(s, kind, method, id) {
   if (s !== session) return;
   el("tx").replaceChildren();
@@ -133,6 +157,11 @@ async function submit(s, kind, method, id) {
     el("tx").textContent = "Последняя транзакция · " + hash;
     status("Отправлено. Ждём квитанцию…");
   });
+  if (created === undefined && id === undefined) {
+    status("Транзакция подтверждена, но ID не найден. Проверьте события в Etherscan.");
+    return;
+  }
+  if (created !== undefined) creationNotice(kind, created);
   const result = "Подтверждено в Sepolia. ID " + (created ?? id) + ".";
   status(result);
   if (s !== session) return;
@@ -144,6 +173,7 @@ async function submit(s, kind, method, id) {
   } catch {
     status(result + " Обновите данные вручную.");
   }
+  if (created !== undefined && s === session) el(kind + "Created").scrollIntoView({ block: "nearest" });
 }
 
 async function show(s, kind) {
@@ -196,6 +226,7 @@ async function show(s, kind) {
 }
 
 for (const kind of ["poll", "transfer"]) {
+  creationNotice(kind);
   const form = el(kind);
   form.oninput = () => el(kind + "Info").replaceChildren();
   form.onsubmit = event => {

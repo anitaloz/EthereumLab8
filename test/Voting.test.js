@@ -24,8 +24,8 @@ async function send(transaction, from = alice) {
   return transaction.send({ from, gas });
 }
 
-async function deploy(weights = [7, 3], contractName = "DAO") {
-  const { abi, bytecode } = await artifacts.readArtifact(contractName);
+async function deploy(weights = [7, 3]) {
+  const { abi, bytecode } = await artifacts.readArtifact("DAO");
   return send(new web3.eth.Contract(abi).deploy({
     data: bytecode,
     arguments: [[alice, bob], weights],
@@ -187,10 +187,14 @@ test("фиксирует отсутствие победителя при нич
 });
 
 test("после полной передачи прежний учредитель голосует в старом снимке со старым весом", async () => {
-  const dao = await deploy([7, 3], "VotingHarness");
-  const { id } = await createPoll(dao);
-  await send(dao.methods.transferVotesForTest(alice, outsider, 7));
-  const deadline = await latestTime() + 300n;
+  const dao = await deploy();
+  const { id, deadline } = await createPoll(dao);
+  const proposal = await send(dao.methods.proposeTransfer(outsider, 7, deadline));
+  const { proposalId } = proposal.events.TransferProposed.returnValues;
+  // У Алисы 7 из 10 голосов, поэтому её голос сразу одобряет передачу.
+  await send(dao.methods.voteTransfer(proposalId, true));
+  assert.equal(await dao.methods.votingWeight(alice).call(), 0n);
+  assert.equal(await dao.methods.votingWeight(outsider).call(), 7n);
   await expectRevert(dao, dao.methods.createPoll(["А", "Б"], deadline), "NotFounder(address)");
   await expectRevert(dao, dao.methods.vote(id, 0), "NotInPollSnapshot(uint256,address)", outsider);
   await send(dao.methods.vote(id, 1));

@@ -6,6 +6,7 @@
 !.env.example
 /.dao-sepolia/
 *.keystore.json
+~$*
 AGENTS.md
 .codex/
 EthereumLabs.pdf

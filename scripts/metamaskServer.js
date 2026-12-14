@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { once } from "node:events";
+import { pathToFileURL } from "node:url";
 
 export async function serve(abi, port = 4173) {
   // Раздаём только эти ресурсы, без доступа к репозиторию и домашнему каталогу.
@@ -31,4 +32,11 @@ export async function serve(abi, port = 4173) {
   await once(server, "listening");
   console.log("Откройте в браузере с MetaMask http://127.0.0.1:" + server.address().port + "/");
   return server;
+}
+
+// При импорте в тестах сервер запускается отдельно на свободном порту.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const artifact = new URL("../artifacts/contracts/DAO.sol/DAO.json", import.meta.url);
+  const { abi } = JSON.parse(await readFile(artifact, "utf8"));
+  await serve(abi);
 }
