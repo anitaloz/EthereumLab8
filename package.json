@@ -8,6 +8,7 @@
     "test": "hardhat test"
   },
   "dependencies": {
+    "ethers": "^6.17.0",
     "web3": "4.16.0"
   },
   "devDependencies": {

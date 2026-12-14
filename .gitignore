@@ -2,3 +2,7 @@
 /artifacts/
 /cache/
 .env
+.env.*
+!.env.example
+/.dao-sepolia/
+*.keystore.json
