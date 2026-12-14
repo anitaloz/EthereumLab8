@@ -29,11 +29,18 @@ test("кошелёк запрашивает Sepolia, проверяет отпр
   const deployment = new web3.eth.Contract(abi).deploy({ data: bytecode, arguments: [[alice], [100]] });
   const contract = await deployment.send({ from: alice, gas: await deployment.estimateGas({ from: alice }) });
   let active = alice, chain = "0x1", requests = 0, reject = false;
+  let feeError, price, priceRequests = 0;
   // Подставляем адрес локального DAO только в тестовом провайдере. Внешних запросов нет.
   const mock = {
     async request({ method, params = [] }) {
       if (method === "eth_requestAccounts" || method === "eth_accounts") return [active];
       if (method === "eth_chainId") return chain;
+      if (feeError && method === "eth_maxPriorityFeePerGas") throw feeError;
+      if (feeError && method === "eth_getBlockByNumber") return { baseFeePerGas: "0x3b9aca00" };
+      if (method === "eth_gasPrice") {
+        priceRequests++;
+        return price;
+      }
       if (method === "wallet_switchEthereumChain") {
         assert.equal(params[0].chainId, "0xaa36a7");
         chain = params[0].chainId;
@@ -46,6 +53,7 @@ test("кошелёк запрашивает Sepolia, проверяет отпр
         assert.equal(params[0].chainId, chain);
         assert.equal(params[0].value, "0x0");
         assert.ok(BigInt(params[0].maxFeePerGas) <= 5_000_000_000n);
+        if (feeError) assert.equal(BigInt(params[0].maxPriorityFeePerGas), 1_000_000_000n);
         if (reject) throw Object.assign(Error("Отказ"), { code: 4001 });
         params = [{ ...params[0], chainId: "0x7a69", gas: "0x200000" }];
       }
@@ -82,8 +90,15 @@ test("кошелёк запрашивает Sepolia, проверяет отпр
   assert.equal(await send(create, save), 0n);
   await send(dao.vote(0, 1), save);
   assert.equal((await dao.getPoll(0).call()).winnerIndex, 1n);
+  feeError = Error('The method "eth_maxPriorityFeePerGas" does not exist / is not available.');
+  price = "0x165a0bc00"; // 6 gwei, выше лимита
+  await assert.rejects(send(dao.proposeTransfer(bob, 10, deadline), save), /5 gwei/);
+  assert.equal(requests, 3);
+  price = "0x77359400"; // 2 gwei, из них 1 gwei базовой платы
   assert.equal(await send(dao.proposeTransfer(bob, 10, deadline), save), 0n);
+  feeError = Object.assign(Error("Method not found"), { code: -32601 });
   await send(dao.voteTransfer(0, true), save);
+  assert.equal(priceRequests, 3);
   assert.equal(await dao.votingWeight(bob).call(), 10n);
   assert.equal(hashes.length, 4);
   assert.equal(requests, 5);

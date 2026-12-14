@@ -3,6 +3,19 @@ export const sepolia = 11155111n;
 const chainId = "0x" + sepolia.toString(16);
 const maxFee = 5_000_000_000n;
 
+async function priorityFee(request, base) {
+  try {
+    return BigInt(await request("eth_maxPriorityFeePerGas"));
+  } catch (error) {
+    const unsupported = [-32601, -32004, 4200].includes(error.code)
+      || /eth_maxPriorityFeePerGas.*(?:does not exist|not available|not supported|not found)/i.test(error.message);
+    if (!unsupported) throw error;
+    // eth_gasPrice уже включает базовую плату. Оценки могут относиться к разным блокам.
+    const price = BigInt(await request("eth_gasPrice"));
+    return price > base ? price - base : 0n;
+  }
+}
+
 export async function connect(provider, Web3, abi) {
   if (!provider) throw Error("Откройте страницу в браузере с расширением MetaMask.");
   const request = (method, params = []) => provider.request({ method, params });
@@ -29,8 +42,8 @@ export async function connect(provider, Web3, abi) {
     // Сначала проверяем правила DAO без подписи и оплаты газа.
     await request("eth_call", [tx, "latest"]);
     const block = await request("eth_getBlockByNumber", ["latest", false]);
-    const tip = BigInt(await request("eth_maxPriorityFeePerGas"));
     const base = BigInt(block.baseFeePerGas);
+    const tip = await priorityFee(request, base);
     if (base + tip > maxFee) throw Error("Цена газа выше 5 gwei. Попробуйте позже.");
     const fee = 2n * base + tip;
     await check();
