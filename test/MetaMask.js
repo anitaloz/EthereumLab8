@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { artifacts, network } from "hardhat";
+import { Web3 } from "web3";
+import { connect, target } from "../frontend/wallet.js";
+import { serve } from "../scripts/metamaskServer.js";
+
+test("страница MetaMask выдаёт ABI и статические файлы без доступа к репозиторию", async t => {
+  const { abi } = await artifacts.readArtifact("DAO");
+  const server = await serve(abi, 0);
+  t.after(() => server.close());
+  const get = path => fetch("http://127.0.0.1:" + server.address().port + path);
+  for (const path of ["/", "/web3.js", "/app.js", "/wallet.js", "/style.css"]) {
+    assert.equal((await get(path)).status, 200);
+  }
+  assert.deepEqual(await (await get("/abi.json")).json(), abi);
+  for (const path of ["/.env", "/package.json", "/.git/config", "/distribution.json"]) {
+    assert.equal((await get(path)).status, 404);
+  }
+});
+
+test("кошелёк запрашивает Sepolia, проверяет отправителя и подписывает только через eth_sendTransaction", async t => {
+  const connection = await network.create();
+  t.after(() => connection.close());
+  const local = connection.provider;
+  const web3 = new Web3(local);
+  const [alice, bob] = await web3.eth.getAccounts();
+  const { abi, bytecode } = await artifacts.readArtifact("DAO");
+  const deployment = new web3.eth.Contract(abi).deploy({ data: bytecode, arguments: [[alice], [100]] });
+  const contract = await deployment.send({ from: alice, gas: await deployment.estimateGas({ from: alice }) });
+  let active = alice, chain = "0x1", requests = 0, reject = false;
+  // Подставляем адрес локального DAO только в тестовом провайдере. Внешних запросов нет.
+  const mock = {
+    async request({ method, params = [] }) {
+      if (method === "eth_requestAccounts" || method === "eth_accounts") return [active];
+      if (method === "eth_chainId") return chain;
+      if (method === "wallet_switchEthereumChain") {
+        assert.equal(params[0].chainId, "0xaa36a7");
+        chain = params[0].chainId;
+        return null;
+      }
+      if (method === "eth_sendTransaction") {
+        ++requests;
+        assert.equal(params[0].to, target);
+        assert.equal(params[0].from, alice);
+        assert.equal(params[0].chainId, chain);
+        assert.equal(params[0].value, "0x0");
+        assert.ok(BigInt(params[0].maxFeePerGas) <= 5_000_000_000n);
+        if (reject) throw Object.assign(Error("Отказ"), { code: 4001 });
+        params = [{ ...params[0], chainId: "0x7a69", gas: "0x200000" }];
+      }
+      if (method === "eth_getCode") params = [contract.options.address, "latest"];
+      if (["eth_sendTransaction", "eth_call"].includes(method)) {
+        params = [{ ...params[0], to: contract.options.address }, ...params.slice(1)];
+      }
+      const result = await local.request({ method, params });
+      if (method === "eth_getTransactionReceipt") {
+        for (const log of result.logs) log.address = target;
+      }
+      return result;
+    },
+  };
+  const { dao, send } = await connect(mock, Web3, abi);
+  const deadline = (await web3.eth.getBlock()).timestamp + 600n;
+  const create = dao.createPoll(["А", "Б"], deadline);
+  const hashes = [];
+  const save = hash => hashes.push(hash);
+
+  active = bob;
+  await assert.rejects(send(create, save), /Аккаунт/);
+  active = alice;
+  chain = "0x1";
+  await assert.rejects(send(create, save), /Sepolia/);
+  chain = "0xaa36a7";
+  await assert.rejects(send(dao.vote(0, 0), save));
+  assert.equal(requests, 0);
+  reject = true;
+  await assert.rejects(send(create, save), { code: 4001 });
+  assert.equal(requests, 1);
+  assert.equal(hashes.length, 0);
+  reject = false;
+  assert.equal(await send(create, save), 0n);
+  await send(dao.vote(0, 1), save);
+  assert.equal((await dao.getPoll(0).call()).winnerIndex, 1n);
+  assert.equal(await send(dao.proposeTransfer(bob, 10, deadline), save), 0n);
+  await send(dao.voteTransfer(0, true), save);
+  assert.equal(await dao.votingWeight(bob).call(), 10n);
+  assert.equal(hashes.length, 4);
+  assert.equal(requests, 5);
+});

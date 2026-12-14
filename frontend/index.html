@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ethereum DAO · Sepolia</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/web3.js"></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div><small>ETHEREUM / SEPOLIA</small><h1>Управление DAO</h1></div>
+    <button id="connect">Подключить MetaMask</button>
+  </header>
+  <section>
+    <a id="contract" target="_blank" rel="noopener"></a>
+    <p id="account">Подключите тестовый аккаунт. Каждую операцию вы подтверждаете в MetaMask.</p>
+    <strong id="status" role="status"></strong>
+    <a id="tx" target="_blank" rel="noopener"></a>
+    <details><summary>Состав DAO</summary><div id="founders"></div></details>
+  </section>
+  <fieldset id="controls" disabled>
+    <div class="grid">
+      <section>
+        <h2>Голосования</h2>
+        <form id="poll">
+          <label>Номер голосования (ID)<input name="id" value="0" required pattern="[0-9]+"></label>
+          <button>Показать голосование</button>
+        </form>
+        <div id="pollInfo"></div>
+        <hr>
+        <form id="newPoll">
+          <h3>Новое голосование</h3>
+          <label>От 2 до 10 вариантов, по одному в строке<textarea name="options" required rows="3" placeholder="Москва&#10;Казань"></textarea></label>
+          <label>Окончание по местному времени<input name="end" type="datetime-local" required></label>
+          <button>Создать голосование</button>
+        </form>
+      </section>
+      <section>
+        <h2>Передача голосов</h2>
+        <form id="transfer">
+          <label>Номер предложения (ID)<input name="id" value="0" required pattern="[0-9]+"></label>
+          <button>Показать предложение</button>
+        </form>
+        <div id="transferInfo"></div>
+        <hr>
+        <form id="newTransfer">
+          <h3>Новое предложение</h3>
+          <label>Адрес нового учредителя<input name="recipient" required placeholder="0x…" pattern="0x[0-9a-fA-F]{40}"></label>
+          <label>Количество голосов<input name="amount" required pattern="[1-9][0-9]*" inputmode="numeric"></label>
+          <label>Окончание по местному времени<input name="end" type="datetime-local" required></label>
+          <button>Предложить передачу</button>
+        </form>
+      </section>
+    </div>
+  </fieldset>
+  <footer>Чтение бесплатно. Для записи нужны тестовые Sepolia ETH. Проверяйте адрес и комиссию в кошельке.</footer>
+</main>
+</body>
+</html>

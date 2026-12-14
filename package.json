@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "metamask": "hardhat compile && node scripts/daoSepolia.js metamask",
     "compile": "hardhat compile",
     "test": "hardhat test"
   },

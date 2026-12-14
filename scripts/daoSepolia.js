@@ -5,24 +5,21 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   BrowserProvider, Contract, ContractFactory, JsonRpcProvider, Wallet,
-  formatEther, formatUnits, getAddress, keccak256, parseEther,
+  formatEther, formatUnits, getAddress, parseEther,
 } from "ethers";
-import { readPassword } from "./createTestAccounts.js";
+import { target, sepolia } from "../frontend/wallet.js";
 import { buildReport } from "./sepoliaReport.js";
 
 const mode = process.argv[2] ?? "status";
 const local = ["local", "local-expired"].includes(mode);
-const approved = ["resume", "test"].includes(mode) && process.argv[3] === "--send-sepolia" && process.argv.length === 4;
-const target = "0x79D184a3EFcEf29882ceBe8C0f469A79e9e66699";
 const artifact = JSON.parse(await readFile(new URL("../artifacts/contracts/DAO.sol/DAO.json", import.meta.url)));
 const factory = new ContractFactory(artifact.abi, artifact.bytecode);
 const abi = factory.interface;
 const journal = new Map();
 let dao, fee = 0n, lastBlock = 0;
-const chainId = local ? 31337n : 11155111n;
+const chainId = local ? 31337n : sepolia;
 const directory = join(homedir(), ".dao-sepolia");
 const explorer = "https://sepolia.etherscan.io/";
-const feeLimit = 5_000_000_000n;
 const weights = [50, 30, 20];
 const gas = [0n, 0n, 0n];
 let provider, archive, connection, addresses, signers;
@@ -88,9 +85,9 @@ async function setup() {
     return;
   }
 
-  requireCondition(approved || (["check", "status", "report", "diagnose", "test", "resume"].includes(mode)
-    && process.argv.length <= 3), "Режимы: local, local-expired, check, status, diagnose, report, test, resume. Повторный деплой отключён.");
-  const url = process.env.SEPOLIA_RPC_URL || (!approved && "https://ethereum-sepolia-rpc.publicnode.com");
+  requireCondition(["check", "status", "report", "diagnose"].includes(mode)
+    && process.argv.length <= 3, "Для операций в Sepolia запустите npm.cmd run metamask. Другие режимы: local, local-expired, check, status, diagnose, report.");
+  const url = process.env.SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com";
   requireCondition(url && new URL(url).protocol === "https:", "Задайте SEPOLIA_RPC_URL (HTTPS).");
   provider = new SepoliaProvider(url, undefined, { cacheTimeout: -1, batchMaxCount: 1 });
   await checkChain();
@@ -105,21 +102,6 @@ async function setup() {
     for (const address of addresses) console.log(address, formatEther(await provider.getBalance(address)), "Sepolia ETH");
   }
 }
-
-async function unlock() {
-  assert.ok(approved);
-  step = "локальная расшифровка";
-  const password = await readPassword(false);
-  signers = [];
-  // Четвёртый участник только получает голоса. Его ключ не нужен.
-  for (let i = 0; i < 3; i++) {
-    const encrypted = await readFile(join(directory, `account-${i + 1}.keystore.json`), "utf8");
-    const wallet = await Wallet.fromEncryptedJson(encrypted, password);
-    assert.equal(wallet.address, addresses[i]);
-    signers.push(wallet.connect(provider));
-  }
-}
-
 
 function decode(error) {
   for (const data of [error.data, error.info?.error?.data, error.error?.data]) {
@@ -181,35 +163,13 @@ async function record(name, hash) {
 
 async function transact(name, index, request) {
   step = name;
-  assert.ok(local || (approved && request.to === target));
+  assert.ok(local);
   assert.ok(!journal.has(name));
-  if (!signers) await unlock();
-  step = name;
   const signer = signers[index];
-  // При задержке RPC повторяем только симуляцию и оценку газа, никогда не отправку.
-  let tx;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    await checkChain();
-    const block = await latest();
-    try {
-      if (request.to) await provider.call({ ...request, from: signer.address, blockTag: block.number });
-      tx = await signer.populateTransaction({ ...request, chainId, value: 0n });
-      break;
-    } catch (error) {
-      const reason = decode(error);
-      if (attempt === 3 || !["TransferNotFound", "PollNotFound"].includes(reason?.name)) throw error;
-      console.log(reason.text, "Повтор чтения RPC");
-      await sleep(4000);
-    }
-  }
-  assert.equal(tx.chainId, chainId);
-  requireCondition(local || (tx.maxFeePerGas ?? tx.gasPrice) <= feeLimit, "Лимит 5 gwei превышен.");
-  const raw = await signer.signTransaction(tx);
-  const hash = keccak256(raw);
-  if (!local) await writeFile(join(directory, name + ".tx"), hash, { flag: "wx" });
-  await provider.broadcastTransaction(raw);
-  await provider.waitForTransaction(hash, 1, 180000);
-  const receipt = await record(name, hash);
+  await checkChain();
+  const tx = await signer.sendTransaction({ ...request, chainId, value: 0n });
+  await tx.wait(1, 180000);
+  const receipt = await record(name, tx.hash);
   await latest();
   return receipt;
 }
@@ -436,6 +396,10 @@ async function scenario() {
 }
 
 async function run() {
+  if (mode === "metamask") {
+    const { serve } = await import("./metamaskServer.js");
+    return serve(artifact.abi);
+  }
   await setup();
   if (mode === "check") return;
   if (local) {
@@ -463,29 +427,18 @@ async function run() {
     if (saved) await verifyPartial(saved.receipt, id);
   }
   if (mode === "report") await saveReport();
-  if (local || approved) {
+  if (local) {
     step = "проверка начального распределения";
     await composition([50, 30, 20, 0], at(journal.get("deploy").receipt));
     await scenario();
-    if (local) {
-      const count = journal.size;
-      await scenario();
-      assert.equal(journal.size, count);
-      const report = await buildReport({ dao, journal, addresses, block: await latest(), explorer });
-      assert.ok(!report.includes("Нет подтверждения в журнале"));
-      console.log("Повторный запуск без новых транзакций.");
-    } else {
-      try {
-        await saveReport();
-      } catch (error) {
-        console.error("Сценарий завершён, отчёт не обновлён.", error.code ?? "Ошибка отчёта",
-          "Для обновления запустите только node scripts/daoSepolia.js report");
-        process.exitCode = 1;
-      }
-    }
+    const count = journal.size;
+    await scenario();
+    assert.equal(journal.size, count);
+    const report = await buildReport({ dao, journal, addresses, block: await latest(), explorer });
+    assert.ok(!report.includes("Нет подтверждения в журнале"));
+    console.log("Повторный запуск без новых транзакций.");
   } else {
     console.log("Только чтение. Подписанты не загружены.");
-    if (["test", "resume"].includes(mode)) console.log("Для записи требуется явный флаг --send-sepolia.");
   }
   console.log("Газ", gas.map(String).join("/"), "Суммарная комиссия", formatEther(fee), "ETH");
 }

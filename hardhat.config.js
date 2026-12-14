@@ -11,7 +11,7 @@ export default defineConfig({
       type: "http",
       chainId: 11155111,
       url: configVariable("SEPOLIA_RPC_URL"),
-      // Подписанты остаются в зашифрованных файлах до отдельного разблокирования.
+      // Транзакции Sepolia подтверждаются отдельно в браузере через MetaMask.
       accounts: [],
     },
   },
