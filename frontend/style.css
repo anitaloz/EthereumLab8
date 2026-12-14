@@ -7,9 +7,11 @@ h1,h2,h3,p { margin: 0 0 12px }
 section { margin-top: 18px; padding: 22px; background: white; border-radius: 16px; border: 1px solid #dfe4ef; overflow-wrap: anywhere }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0 }
 .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,360px),1fr)); gap: 0 18px }
-button,input,textarea { font: inherit; border-radius: 9px; padding: 9px 14px }
+button,input,textarea,select { font: inherit; border-radius: 9px; padding: 9px 14px }
 label,footer { display: block; color: #495772; font-size: .94rem; margin-top: 14px }
-input,textarea { display: block; width: 100%; margin-top: 5px; border: 1px solid #b8c2d6; color: #172443 }
+input,textarea,select { display: block; width: 100%; margin-top: 5px; border: 1px solid #b8c2d6; color: #172443 }
+#wallet { margin-bottom: 12px }
+#permissions { background: #e8ecff; color: #263584 }
 textarea { resize: vertical }
 button { margin: 12px 8px 0 0; border: none; background: #364ab5; color: white; font-weight: 600; cursor: pointer }
 button:hover { background: #263584 }

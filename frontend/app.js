@@ -6,7 +6,7 @@ el("contract").href = explorer + "address/" + target;
 el("contract").textContent = "Контракт " + target;
 const abi = await (await fetch("/abi.json")).json();
 const Web3 = window.Web3.Web3 ?? window.Web3;
-let metamask, session, busy = false;
+let metamask, session, pendingProvider, busy = false;
 
 window.addEventListener("eip6963:announceProvider", ({ detail }) => {
   if (detail.info.rdns === "io.metamask") metamask = detail.provider;
@@ -20,10 +20,14 @@ function status(text, error = false) {
 
 function reset() {
   if (!session) return;
-  for (const event of ["accountsChanged", "chainChanged", "disconnect"]) {
+  session.invalidate();
+  session.provider.removeListener("accountsChanged", accountsChanged);
+  for (const event of ["chainChanged", "disconnect"]) {
     session.provider.removeListener(event, reset);
   }
   session = null;
+  el("wallet").hidden = true;
+  el("accounts").replaceChildren();
   el("account").textContent = "Подключитесь снова после смены аккаунта или сети.";
   for (const id of ["founders", "pollInfo", "transferInfo"]) el(id).replaceChildren();
   el("controls").disabled = true;
@@ -31,9 +35,23 @@ function reset() {
   status("");
 }
 
+function accountsChanged(accounts) {
+  if (!session) return;
+  const provider = session.provider;
+  reset();
+  if (!accounts.length) {
+    status("Нет доступных аккаунтов. Разблокируйте MetaMask и подключитесь снова.");
+    return;
+  }
+  // При смене аккаунта во время операции дожидаемся её результата без повторной отправки.
+  if (busy) pendingProvider = provider;
+  else run(() => activate(provider, { interactive: false }));
+}
+
 async function run(action) {
   if (busy) return;
   busy = true;
+  el("accounts").disabled = el("permissions").disabled = true;
   el("connect").disabled = el("controls").disabled = true;
   status("Запрос к MetaMask…");
   try {
@@ -45,8 +63,14 @@ async function run(action) {
     status(message, true);
   } finally {
     busy = false;
+    el("accounts").disabled = el("permissions").disabled = false;
     el("connect").disabled = false;
     el("controls").disabled = !session;
+    if (pendingProvider) {
+      const provider = pendingProvider;
+      pendingProvider = null;
+      await run(() => activate(provider, { interactive: false }));
+    }
   }
 }
 
@@ -70,17 +94,35 @@ async function summary(s) {
   el("newTransfer").querySelector("button").disabled = weight === 0n;
 }
 
-el("connect").onclick = () => run(async () => {
+async function activate(provider, options) {
   reset();
-  const provider = metamask ?? (window.ethereum?.isMetaMask ? window.ethereum : null);
-  const s = await connect(provider, Web3, abi);
-  session = { ...s, provider };
-  for (const event of ["accountsChanged", "chainChanged", "disconnect"]) provider.on(event, reset);
-  await summary(session);
-  if (!session) return;
+  const s = await connect(provider, Web3, abi, options);
+  session = s;
+  s.provider = provider;
+  provider.on("accountsChanged", accountsChanged);
+  for (const event of ["chainChanged", "disconnect"]) provider.on(event, reset);
+  try {
+    await s.check();
+    await summary(s);
+  } catch (error) {
+    if (session === s) reset();
+    throw error;
+  }
+  if (session !== s) return;
+  el("accounts").replaceChildren(...s.accounts.map(address => new Option(address, address)));
+  el("accounts").value = s.from;
+  el("wallet").hidden = false;
   el("connect").textContent = "Обновить подключение";
-  status("Подключено к Sepolia.");
-});
+  status(s.accounts.length === 1
+    ? "Доступен один адрес. Для смены нажмите «Выбрать аккаунты в MetaMask»."
+    : "Подключено к Sepolia.");
+}
+
+el("connect").onclick = () => run(() => activate(metamask ?? (window.ethereum?.isMetaMask ? window.ethereum : null)));
+el("permissions").onclick = () => run(() => activate(session.provider, { permissions: true }));
+el("accounts").onchange = () => run(() => activate(session.provider, {
+  account: el("accounts").value, interactive: false,
+}));
 
 async function submit(s, kind, method, id) {
   if (s !== session) return;

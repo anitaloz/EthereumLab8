@@ -2,6 +2,8 @@ export const target = "0x79D184a3EFcEf29882ceBe8C0f469A79e9e66699";
 export const sepolia = 11155111n;
 const chainId = "0x" + sepolia.toString(16);
 const maxFee = 5_000_000_000n;
+// Web3 подписывается на события провайдера. Смена адреса не требует новых подписок.
+const clients = new WeakMap();
 
 async function priorityFee(request, base) {
   try {
@@ -16,25 +18,43 @@ async function priorityFee(request, base) {
   }
 }
 
-export async function connect(provider, Web3, abi) {
+export async function connect(provider, Web3, abi, { account, permissions = false, interactive = true } = {}) {
   if (!provider) throw Error("Откройте страницу в браузере с расширением MetaMask.");
   const request = (method, params = []) => provider.request({ method, params });
-  const [from] = await request("eth_requestAccounts");
-  if (!from) throw Error("Подключите аккаунт MetaMask.");
+  if (permissions) {
+    await request("wallet_requestPermissions", [{ eth_accounts: {} }]);
+  } else if (interactive) {
+    await request("eth_requestAccounts");
+  }
   if (BigInt(await request("eth_chainId")) !== sepolia) {
+    if (!interactive) throw Error("Выберите Ethereum Sepolia.");
     await request("wallet_switchEthereumChain", [{ chainId }]);
   }
 
+  const accounts = await request("eth_accounts");
+  if (!accounts.length) throw Error("Подключите аккаунт MetaMask.");
+  const same = (a, b) => a?.toLowerCase() === b.toLowerCase();
+  const from = account ? accounts.find(address => same(address, account)) : accounts[0];
+  if (!from) throw Error("Разрешите сайту доступ к этому аккаунту в MetaMask.");
+  let valid = true;
+
   async function check() {
-    const [active] = await request("eth_accounts");
-    if (active?.toLowerCase() !== from.toLowerCase()) throw Error("Аккаунт изменился. Подключитесь снова.");
     if (BigInt(await request("eth_chainId")) !== sepolia) throw Error("Выберите Ethereum Sepolia.");
+    const current = await request("eth_accounts");
+    // Пользователь может выбрать второй разрешённый адрес. Смена порядка в кошельке
+    // во время подготовки операции требует заново проверить выбор пользователя.
+    if (!valid || !same(current[0], accounts[0]) || !current.some(address => same(address, from))) {
+      throw Error("Аккаунт изменился. Проверьте адрес и повторите действие.");
+    }
   }
 
   await check();
   if (await request("eth_getCode", [target, "latest"]) === "0x") throw Error("В Sepolia не найден код DAO.");
-  const web3 = new Web3(provider);
-  const dao = new web3.eth.Contract(abi, target);
+  if (!clients.has(provider)) {
+    const web3 = new Web3(provider);
+    clients.set(provider, { web3, dao: new web3.eth.Contract(abi, target) });
+  }
+  const { web3, dao } = clients.get(provider);
 
   async function send(method, onHash) {
     await check();
@@ -76,5 +96,5 @@ export async function connect(provider, Web3, abi) {
     throw Error("Ожидание истекло. Проверьте статус в Etherscan перед повтором.");
   }
 
-  return { from, dao: dao.methods, send, check, web3 };
+  return { from, accounts, dao: dao.methods, send, check, web3, invalidate() { valid = false; } };
 }

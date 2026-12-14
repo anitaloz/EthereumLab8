@@ -5,6 +5,57 @@ import { Web3 } from "web3";
 import { connect, target } from "../frontend/wallet.js";
 import { serve } from "../scripts/metamaskServer.js";
 
+test("смена аккаунта, разрешение второго адреса и проверка отправителя перед подписью", async () => {
+  const { abi } = await artifacts.readArtifact("DAO");
+  const alice = "0x" + "1".repeat(40);
+  const bob = "0x" + "2".repeat(40);
+  let allowed = [alice], prompts = 0, changeDuringCall = false;
+  const senders = [];
+  const provider = {
+    async request({ method, params }) {
+      switch (method) {
+        case "eth_requestAccounts": prompts++; return [alice];
+        case "wallet_requestPermissions":
+          assert.deepEqual(params, [{ eth_accounts: {} }]);
+          allowed = [alice, bob];
+          return [];
+        case "eth_accounts": return [...allowed];
+        case "eth_chainId": return "0xaa36a7";
+        case "eth_getCode": return "0x1234";
+        case "eth_call":
+          if (changeDuringCall) allowed = [bob, alice];
+          return "0x";
+        case "eth_getBlockByNumber": return { baseFeePerGas: "0x1" };
+        case "eth_maxPriorityFeePerGas": return "0x1";
+        case "eth_sendTransaction":
+          senders.push(params[0].from);
+          return "0x" + "f".repeat(64);
+        case "eth_getTransactionReceipt": return { status: "0x1", logs: [] };
+        default: assert.fail(method);
+      }
+    },
+  };
+  const select = account => connect(provider, Web3, abi, { account, interactive: false });
+  await assert.rejects(select(bob), /доступ/);
+  const granted = await connect(provider, Web3, abi, { permissions: true });
+  assert.deepEqual(granted.accounts, [alice, bob]);
+  const second = await select(bob);
+  assert.equal(second.web3, granted.web3);
+  assert.equal(second.dao, granted.dao);
+  await second.send(second.dao.voteTransfer(0, true), () => {});
+  changeDuringCall = true;
+  await assert.rejects(granted.send(granted.dao.voteTransfer(0, true), () => {}), /Аккаунт/);
+  assert.deepEqual(senders, [bob]);
+  assert.equal((await select()).from, bob);
+  assert.equal(prompts, 0);
+  const refresh = await connect(provider, Web3, abi);
+  assert.equal(refresh.from, bob);
+  refresh.invalidate();
+  await assert.rejects(refresh.check(), /Аккаунт/);
+  allowed = [];
+  await assert.rejects(select(), /Подключите/);
+});
+
 test("страница MetaMask выдаёт ABI и статические файлы без доступа к репозиторию", async t => {
   const { abi } = await artifacts.readArtifact("DAO");
   const server = await serve(abi, 0);
